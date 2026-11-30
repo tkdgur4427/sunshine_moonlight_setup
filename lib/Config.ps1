@@ -35,46 +35,6 @@ function Write-SunshineConf {
 }
 
 # ---------------------------------------------------------------------------
-# 가상 디스플레이의 output_name 추정
-# ---------------------------------------------------------------------------
-function Get-VirtualDisplayOutputName {
-    <#
-    .SYNOPSIS
-        Sunshine 의 output_name 형식 (예: \\.\DISPLAY3) 을 반환.
-        VDD 가상 디스플레이가 보이지 않으면 $null.
-    #>
-    try {
-        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
-    } catch {
-        return $null
-    }
-    $screens = [System.Windows.Forms.Screen]::AllScreens
-    if (-not $screens) { return $null }
-
-    # FriendlyName 으로 가상 디스플레이를 찾는다 (Win32_PnPEntity 와 매칭은 어려우므로
-    # 휴리스틱: Screen.DeviceName 중에 monitor name 이 'Virtual Display' 인 것을 PnP 와 교차).
-    $monitors = Get-CimInstance -Namespace 'root\wmi' -ClassName WmiMonitorID -ErrorAction SilentlyContinue
-    $virtualInstance = $null
-    foreach ($m in $monitors) {
-        $name = -join ($m.UserFriendlyName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ })
-        if ($name -match 'Virtual') {
-            $virtualInstance = $m.InstanceName
-            break
-        }
-    }
-    if (-not $virtualInstance) {
-        # 최후의 수단: 가장 마지막 Screen 을 가상 디스플레이로 가정 (대부분의 경우 맞음)
-        if ($screens.Count -gt 1) {
-            return ($screens | Select-Object -Last 1).DeviceName
-        }
-        return $null
-    }
-    # WmiMonitorID 와 Screen.DeviceName 을 정확히 매핑하기는 어려워, 휴리스틱으로
-    # 'DISPLAY' 인덱스 중 가장 마지막을 반환한다 (가상 디스플레이는 보통 마지막에 추가됨).
-    return ($screens | Select-Object -Last 1).DeviceName
-}
-
-# ---------------------------------------------------------------------------
 # apps.json 처리
 # ---------------------------------------------------------------------------
 function New-DefaultAppsJson {
@@ -186,7 +146,8 @@ function Update-SunshineConfig {
         throw "Sunshine 설정 디렉토리를 결정할 수 없습니다."
     }
     $cfgDir = $Ctx.SunshineConfigDir
-    if (-not (Test-Path $cfgDir)) {
+    $dry = Test-IsDryRun $Ctx
+    if (-not (Test-Path $cfgDir) -and -not $dry) {
         New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
     }
 
@@ -194,7 +155,7 @@ function Update-SunshineConfig {
     $appsPath = Join-Path $cfgDir 'apps.json'
 
     Write-Log "sunshine.conf 갱신: $confPath"
-    if (Test-Path $confPath) { New-BackupCopy -Path $confPath | Out-Null }
+    if ((Test-Path $confPath) -and -not $dry) { New-BackupCopy -Path $confPath | Out-Null }
     $conf = Read-SunshineConf -Path $confPath
 
     # 인코더
@@ -208,13 +169,14 @@ function Update-SunshineConfig {
     # HDR 패스스루는 사용자가 결정 — 기본 off
     if (-not $conf.Contains('hdr')) { $conf['hdr'] = 'disabled' }
 
-    # output_name (가상 디스플레이가 식별되면 자동 채움)
-    $output = Get-VirtualDisplayOutputName
-    if ($output) {
-        $conf['output_name'] = $output
-        Write-Log "output_name 자동 설정: $output"
-    } elseif (-not $conf.Contains('output_name')) {
-        Write-Log "가상 디스플레이가 아직 감지되지 않아 output_name 을 비워 둡니다. (재부팅 후 자동 매핑되거나 수동 설정 필요)" 'WARN'
+    # output_name 은 일부러 비워 둔다 — 비어 있으면 Sunshine 은 주 디스플레이를 캡처하고,
+    # do.ps1 이 캡처 직전에 VDD 를 주 디스플레이로 만든다. setup 끝의 VDD 는 대기(비활성)라
+    # 여기서는 그 번호를 알 수 없고, \\.\DISPLAYn 번호는 모니터를 켜고 끌 때마다 바뀔 수 있다.
+    # (예전의 "마지막 Screen" 추정은 Parsec VDA 같은 다른 가상 화면을 고정해 버릴 수 있었다.)
+    if ($conf.Contains('output_name')) {
+        Write-Log "기존 output_name 보존: $($conf['output_name']) (비우면 주 디스플레이 = do.ps1 이 고른 VDD 를 캡처)"
+    } else {
+        Write-Log "output_name 미설정 — 주 디스플레이(do.ps1 이 접속 시 VDD 로 전환)를 캡처"
     }
 
     # 캡처 방식 — DDX(Desktop Duplication) 가 가장 안정적
@@ -228,7 +190,7 @@ function Update-SunshineConfig {
 
     # apps.json 갱신
     Write-Log "apps.json 갱신: $appsPath"
-    if (Test-Path $appsPath) { New-BackupCopy -Path $appsPath | Out-Null }
+    if ((Test-Path $appsPath) -and -not $dry) { New-BackupCopy -Path $appsPath | Out-Null }
     $apps = Read-AppsJson -Path $appsPath
 
     $doScript   = Join-Path $Ctx.ToolsRoot 'do.ps1'

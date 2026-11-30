@@ -355,7 +355,7 @@ function Invoke-VddInstall {
     $asset = Select-VddAsset -Release $release
     Write-Log "선택된 자산: $($asset.name) ($([int]($asset.size/1KB)) KB)"
 
-    if (-not (Test-Path $Ctx.VddRoot)) {
+    if (-not (Test-Path $Ctx.VddRoot) -and -not (Test-IsDryRun $Ctx)) {
         New-Item -ItemType Directory -Path $Ctx.VddRoot -Force | Out-Null
     }
     $stamp = Join-Path $Ctx.VddRoot ".release-$($release.tag_name)"
@@ -363,15 +363,18 @@ function Invoke-VddInstall {
 
     if (Test-Path $stamp -PathType Leaf) {
         Write-Log "이미 동일 버전($($release.tag_name)) 추출됨: $extractRoot"
+    } elseif (Test-IsDryRun $Ctx) {
+        # DryRun 은 받지도 풀지도 않는다 — 풀린 파일이 없으니 이후 INF/nefcon 단계도 계획만 남긴다.
+        Write-Log "[DryRun] 다운로드 $($asset.browser_download_url) -> $extractRoot 압축 해제"
+        Write-Log "[DryRun] 인증서 등록(.cer 가 있으면) · pnputil /add-driver MttVDD.inf /install · nefconw --create-device-node Root\MttVDD"
+        return
     } else {
         $dlPath = Join-Path $env:TEMP "vdd-$($release.tag_name).zip"
         Invoke-Download -Url $asset.browser_download_url -Destination $dlPath
         Write-Log "압축 해제: $dlPath -> $extractRoot"
-        if (-not (Test-IsDryRun $Ctx)) {
-            # 안전을 위해 전체 비우지 않고 덮어쓰기. 핵심 파일들만 새 버전으로 교체.
-            Expand-Archive -Path $dlPath -DestinationPath $extractRoot -Force
-            New-Item -ItemType File -Path $stamp -Force | Out-Null
-        }
+        # 안전을 위해 전체 비우지 않고 덮어쓰기. 핵심 파일들만 새 버전으로 교체.
+        Expand-Archive -Path $dlPath -DestinationPath $extractRoot -Force
+        New-Item -ItemType File -Path $stamp -Force | Out-Null
     }
 
     # 3) 인증서 등록

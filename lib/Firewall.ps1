@@ -19,8 +19,14 @@ function Confirm-FirewallRules {
     }
 
     Write-Log "Sunshine 방화벽 규칙이 발견되지 않아 직접 추가합니다." 'WARN'
-    $exe = Join-Path (Get-SunshineInstallPath) 'sunshine.exe'
-    if (-not (Test-Path $exe)) {
+    $installPath = Get-SunshineInstallPath
+    if (-not $installPath -and (Test-IsDryRun $Ctx)) {
+        Write-Log "[DryRun] Sunshine 미설치 — 설치 후 규칙이 없으면 TCP 47984/47989/47990 · UDP 47998-48000/48010 인바운드 추가"
+        return
+    }
+    # Join-Path 는 $null 경로에서 throw 하므로 설치 경로부터 확인한다.
+    $exe = if ($installPath) { Join-Path $installPath 'sunshine.exe' } else { $null }
+    if (-not $exe -or -not (Test-Path $exe)) {
         Write-Log "sunshine.exe 가 없어 규칙을 추가할 수 없습니다." 'WARN'
         return
     }

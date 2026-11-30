@@ -155,8 +155,8 @@ Sunshine이 클라이언트 접속을 받으면 호출:
 ### sunshine.conf 핵심 항목
 
 ```ini
-# 캡처 대상 디스플레이 (VDD 설치 후 자동 감지된 번호)
-output_name = <자동 감지>
+# 캡처 대상 디스플레이 — 비워 둔다: 주 디스플레이를 캡처하고, do.ps1 이 접속 시 VDD 를 주 디스플레이로 만든다
+# output_name =
 
 # 인코더 (GPU에 따라 자동 선택)
 encoder = nvenc          # NVIDIA

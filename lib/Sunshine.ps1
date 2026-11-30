@@ -65,6 +65,13 @@ function Invoke-SunshineInstall {
     }
 
     $installPath = Get-SunshineInstallPath
+    if (-not $installPath -and (Test-IsDryRun $Ctx)) {
+        # DryRun 은 설치를 건너뛰므로 설치 경로가 없는 게 정상 — winget 기본 경로를 가정하고 계속.
+        $installPath = "$env:ProgramFiles\Sunshine"
+        $Ctx.SunshineConfigDir = Join-Path $installPath 'config'
+        Write-Log "[DryRun] 미설치 상태 — 예상 경로로 계속: $installPath"
+        return
+    }
     if (-not $installPath) {
         throw "Sunshine 설치 경로를 찾을 수 없습니다."
     }

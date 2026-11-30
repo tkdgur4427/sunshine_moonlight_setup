@@ -151,7 +151,7 @@ Sunshine 웹 UI → Applications → Desktop → Edit → "Command Preparations"
 
 ### Sunshine 이 가상 디스플레이를 캡처하지 못해요
 
-`sunshine.conf` 의 `output_name` 값을 확인. 셋업 스크립트는 자동 추정하지만 다중 모니터 환경에서는 어긋날 수 있다.
+셋업 스크립트는 `output_name` 을 비워 둔다 — Sunshine 은 주 디스플레이를 캡처하고, `do.ps1` 이 접속 시 VDD 를 주 디스플레이로 만든다. 그래서 먼저 `C:\sunshine-tools\logsutomation.log` 에서 `do.ps1 완료` 와 주 디스플레이 변경이 찍혔는지 본다. 그래도 다른 화면이 잡히면 `output_name` 을 직접 고정한다.
 
 ```powershell
 # 현재 디스플레이 식별자 확인

@@ -39,10 +39,19 @@ function Invoke-PostInstallVerify {
         Hint = '서비스 시작: Start-Service SunshineService  /  수동 실행 시 작업 표시줄 트레이의 Sunshine 아이콘 확인'
     }
 
-    # 2) 웹 UI 접근
+    # 2) 웹 UI 접근 — Sunshine 은 재시작 후 인코더를 전부 시험한 뒤에야 웹 UI 를 연다
+    #    (RTX 2070S 실측: 재시작 → UI 까지 약 30초). 한 번만 보면 정상 설치도 FAIL 로 나온다.
+    $webOk = $false
+    if (-not (Test-IsDryRun $Ctx)) {
+        $deadline = (Get-Date).AddSeconds(90)
+        while (-not $webOk -and (Get-Date) -lt $deadline) {
+            $webOk = Test-WebEndpoint -Url 'https://localhost:47990' -TimeoutSec 5
+            if (-not $webOk) { Start-Sleep -Seconds 3 }
+        }
+    }
     $checks += @{
         Name = '웹 UI (https://localhost:47990) 응답'
-        Pass = (Test-WebEndpoint -Url 'https://localhost:47990' -TimeoutSec 5)
+        Pass = $webOk
         Hint = '서비스 재시작 후 다시 시도. 방화벽이 localhost 를 막지 않는지 확인.'
     }
 

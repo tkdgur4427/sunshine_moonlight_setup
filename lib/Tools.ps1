@@ -7,10 +7,6 @@ function Invoke-ToolsDownload {
     param([Parameter(Mandatory)] $Ctx)
 
     $toolsDir = $Ctx.ToolsRoot
-    if (-not (Test-Path $toolsDir)) {
-        New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null
-    }
-
     $exe = Join-Path $toolsDir 'MultiMonitorTool.exe'
     if (Test-Path $exe) {
         Write-Log "MultiMonitorTool 이미 존재: $exe"
@@ -20,6 +16,10 @@ function Invoke-ToolsDownload {
     if (Test-IsDryRun $Ctx) {
         Write-Log "[DryRun] MultiMonitorTool 다운로드 -> $exe"
         return
+    }
+
+    if (-not (Test-Path $toolsDir)) {
+        New-Item -ItemType Directory -Path $toolsDir -Force | Out-Null
     }
 
     $zip = Join-Path $env:TEMP 'multimonitortool.zip'
@@ -57,14 +57,14 @@ function Deploy-RuntimeScripts {
         throw "runtime/ 디렉토리를 찾을 수 없습니다: $src"
     }
 
-    # 디렉토리 만들기
-    foreach ($d in @($dst, (Join-Path $dst 'helpers'), (Join-Path $dst 'logs'))) {
-        if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
-    }
-
     if (Test-IsDryRun $Ctx) {
         Write-Log "[DryRun] $src -> $dst 복사"
         return
+    }
+
+    # 디렉토리 만들기
+    foreach ($d in @($dst, (Join-Path $dst 'helpers'), (Join-Path $dst 'logs'))) {
+        if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
     }
 
     # 파일별 복사 (덮어쓰기 전에 동일성 확인)
