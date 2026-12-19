@@ -22,6 +22,11 @@
 .PARAMETER VddRoot
     Virtual Display Driver 영구 설치 위치. 기본값 C:\VirtualDisplayDriver.
 
+.PARAMETER Gpu
+    인코딩과 가상 화면 그리기에 쓸 GPU 이름 패턴 (정규식, 예: 'AMD', 'Intel', 'RTX').
+    비우면 NVIDIA > AMD > Intel 순으로 고른다. 그래픽이 두 개인 노트북에서 조용하게
+    쓰려면 내장 그래픽을 고른다. 인코더와 VDD 가 늘 같은 GPU 에 고정된다.
+
 .EXAMPLE
     PS> .\setup.ps1
     기본 옵션으로 전체 설치 (Tailscale 제외).
@@ -29,6 +34,10 @@
 .EXAMPLE
     PS> .\setup.ps1 -InstallTailscale
     Tailscale까지 함께 설치.
+
+.EXAMPLE
+    PS> .\setup.ps1 -Gpu AMD
+    그래픽이 두 개인 노트북에서 내장 AMD 그래픽으로 인코딩 · 가상 화면을 고정 (NVIDIA 를 깨우지 않음).
 #>
 [CmdletBinding()]
 param(
@@ -36,7 +45,8 @@ param(
     [switch]$SkipVdd,
     [switch]$DryRun,
     [string]$ToolsRoot = 'C:\sunshine-tools',
-    [string]$VddRoot   = 'C:\VirtualDisplayDriver'
+    [string]$VddRoot   = 'C:\VirtualDisplayDriver',
+    [string]$Gpu       = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +92,7 @@ $Ctx = [pscustomobject]@{
     DryRun         = [bool]$DryRun
     InstallTailscale = [bool]$InstallTailscale
     SkipVdd        = [bool]$SkipVdd
+    GpuMatch       = $Gpu
     Gpu            = $null   # SystemInfo 단계에서 채움
     Encoder        = $null
     SunshineConfigDir = $null
@@ -112,6 +123,7 @@ Write-Log "VddRoot    = $($Ctx.VddRoot)"
 Write-Log "DryRun     = $($Ctx.DryRun)"
 Write-Log "InstallTailscale = $($Ctx.InstallTailscale)"
 Write-Log "SkipVdd    = $($Ctx.SkipVdd)"
+Write-Log "Gpu        = $(if ($Ctx.GpuMatch) { $Ctx.GpuMatch } else { '(자동)' })"
 Write-Log "============================================================"
 
 # ---------------------------------------------------------------------------
@@ -126,6 +138,13 @@ $phases = @(
                 Write-Log "VDD 단계 스킵 (-SkipVdd)" 'WARN'
             } else {
                 Invoke-VddInstall -Ctx $Ctx
+            }
+        } },
+    @{ Name='VDD 그리기 GPU 고정';  Fn={
+            if ($Ctx.SkipVdd) {
+                Write-Log "VDD 단계 스킵됨 — GPU 고정도 스킵"
+            } else {
+                Set-VddRenderGpu -Ctx $Ctx
             }
         } },
     @{ Name='보조 도구 다운로드';   Fn={ Invoke-ToolsDownload      -Ctx $Ctx } },
@@ -144,6 +163,13 @@ $phases = @(
             }
         } },
     @{ Name='런타임 스크립트 배포'; Fn={ Deploy-RuntimeScripts     -Ctx $Ctx } },
+    @{ Name='로그인 시 VDD 대기';   Fn={
+            if ($Ctx.SkipVdd) {
+                Write-Log "VDD 단계 스킵됨 — 로그인 작업도 스킵"
+            } else {
+                Register-VddLogonIdleTask -Ctx $Ctx
+            }
+        } },
     @{ Name='Sunshine 설정 작성';   Fn={ Update-SunshineConfig     -Ctx $Ctx } },
     @{ Name='전원 옵션 설정';       Fn={ Set-LidPowerAction        -Ctx $Ctx } },
     @{ Name='방화벽 규칙 검증';     Fn={ Confirm-FirewallRules     -Ctx $Ctx } },

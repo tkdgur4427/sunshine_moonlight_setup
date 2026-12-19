@@ -112,6 +112,8 @@ C:\
 
 1. 관리자 권한 확인 (없으면 자동 재실행 요청)
 2. 시스템 정보 수집 (GPU, OS 버전, 기존 설치 항목)
+   - 인코딩 GPU 는 `-Gpu` 패턴이 있으면 그것, 없으면 NVIDIA → AMD → Intel 순
+   - GPU 가 두 개 이상이면 인코더와 VDD 를 그 GPU 하나에 고정한다고 기록 (노트북이면 내장 그래픽 권장 경고)
 3. 충돌 가능성 있는 소프트웨어 감지 (Parsec 등) → 경고
 4. winget 가용성 확인
 5. Sunshine 설치 (이미 있으면 스킵)
@@ -119,13 +121,16 @@ C:\
    - GitHub API로 최신 릴리스 조회
    - 인증서를 신뢰할 수 있는 루트 인증 기관에 등록
    - 드라이버 설치 (UAC 프롬프트 발생)
+   - `vdd_settings.xml` 의 `<friendlyname>` 을 인코딩 GPU 로 고정하고 VDD 장치를 껐다 켬
+     (다르면 접속 직후 `mode not supported` 로 인코더가 실패한다 — README "그래픽이 두 개인 노트북")
 7. MultiMonitorTool 다운로드
 8. (선택) Tailscale 설치
 9. Sunshine 설정 파일 생성/수정
    - GPU에 맞는 인코더 자동 설정
    - Prep Command 등록
    - 가상 디스플레이를 캡처 대상으로 지정
-10. do.ps1, undo.ps1 스크립트 생성
+10. do.ps1, undo.ps1, idle.ps1 스크립트 생성
+    - 로그인 20초 뒤 idle.ps1 을 돌리는 예약 작업 `Sunshine VDD Idle At Logon` 등록
 11. 전원 옵션 설정 (덮개 닫기 → 아무것도 안 함)
 12. 방화벽 규칙 검증
 13. 설치 완료 및 다음 단계 안내 출력
@@ -150,6 +155,14 @@ Sunshine이 클라이언트 접속을 받으면 호출:
 3. 디스플레이 구성 원상 복구
 4. 로그 기록
 
+### idle.ps1 (로그인 시)
+
+접속이 비정상으로 끝나 undo.ps1 이 돌지 못했거나 접속 중에 재부팅했을 때를 위한 정리:
+
+1. VDD 모니터가 켜져 있지 않으면 끝
+2. VDD 말고 켜진 화면이 없으면 (덮개 닫힘 · 헤드리스) 그대로 둠
+3. 그 밖에는 undo.ps1 실행 (보이지 않는 화면으로 창이 넘어가는 것 · GPU 가 계속 깨어 있는 것을 막음)
+
 ## 6. 설정 파일
 
 ### sunshine.conf 핵심 항목
@@ -160,7 +173,7 @@ Sunshine이 클라이언트 접속을 받으면 호출:
 
 # 인코더 (GPU에 따라 자동 선택)
 encoder = nvenc          # NVIDIA
-# encoder = amfenc       # AMD
+# encoder = amdvce       # AMD (Sunshine 의 값은 amdvce — amfenc 아님)
 # encoder = quicksync    # Intel
 
 # 색 품질

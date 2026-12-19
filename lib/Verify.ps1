@@ -62,6 +62,17 @@ function Invoke-PostInstallVerify {
         Hint = '재부팅 후 자동 인식되는 경우가 많습니다. 안 되면 장치 관리자에서 수동 추가.'
     }
 
+    # 3b) VDD 가 인코더와 같은 GPU 에서 그리는지 (그래픽이 두 개인 노트북의 접속 실패 원인)
+    if ($Ctx.Gpu -and -not $Ctx.SkipVdd) {
+        $vddXml = Join-Path $Ctx.VddRoot 'vdd_settings.xml'
+        $vddGpu = if (Test-Path $vddXml) { Get-VddSettingsGpu -Path $vddXml } else { $null }
+        $checks += @{
+            Name = "VDD 가 인코더와 같은 GPU 에서 그림 ($($Ctx.Gpu.Name))"
+            Pass = ((Test-IsDryRun $Ctx) -or ($vddGpu -eq $Ctx.Gpu.Name))
+            Hint = "$vddXml 의 <friendlyname> 이 '$vddGpu' 입니다. setup.ps1 을 다시 돌리거나 직접 '$($Ctx.Gpu.Name)' 로 고친 뒤 VDD 장치를 껐다 켜세요."
+        }
+    }
+
     # 4) Prep Command 스크립트 존재
     $do   = Join-Path $Ctx.ToolsRoot 'do.ps1'
     $undo = Join-Path $Ctx.ToolsRoot 'undo.ps1'
@@ -69,6 +80,15 @@ function Invoke-PostInstallVerify {
         Name = 'do.ps1 / undo.ps1 배치 완료'
         Pass = ((Test-Path $do) -and (Test-Path $undo))
         Hint = "$($Ctx.ToolsRoot) 의 do.ps1 / undo.ps1 존재 여부 확인."
+    }
+
+    # 4b) 로그인 때 VDD 를 대기 상태로 되돌리는 작업
+    if (-not $Ctx.SkipVdd) {
+        $checks += @{
+            Name = "로그인 시 VDD 대기 작업 등록 (Sunshine VDD Idle At Logon)"
+            Pass = ((Test-IsDryRun $Ctx) -or [bool](Get-ScheduledTask -TaskName 'Sunshine VDD Idle At Logon' -ErrorAction SilentlyContinue))
+            Hint = '작업 스케줄러에서 확인하거나 setup.ps1 을 다시 실행.'
+        }
     }
 
     # 5) 방화벽 규칙

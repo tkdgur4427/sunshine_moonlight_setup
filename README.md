@@ -19,6 +19,8 @@ Windows 노트북 / 데스크톱에 Sunshine + Virtual Display Driver + 자동 �
    - Tailscale 도 같이 설치하려면 `-InstallTailscale` 추가.
    - 이미 가상 디스플레이가 있어 VDD 설치를 건너뛰려면 `-SkipVdd`.
    - 실제 변경 없이 동작만 보고 싶으면 `-DryRun`.
+   - **그래픽이 두 개인 노트북**(내장 AMD/Intel + NVIDIA)은 `-Gpu AMD` 처럼 내장 그래픽을 고르세요.
+     → [그래픽이 두 개인 노트북](#그래픽이-두-개인-노트북)
 
 3. 끝나면 안내된 다음 단계대로 Sunshine 웹 UI 에서 계정 만들고 Moonlight 페어링.
 
@@ -30,6 +32,8 @@ Windows 노트북 / 데스크톱에 Sunshine + Virtual Display Driver + 자동 �
 | Virtual Display Driver  | `C:\VirtualDisplayDriver\`                    |
 | MultiMonitorTool        | `C:\sunshine-tools\MultiMonitorTool.exe`      |
 | do.ps1 / undo.ps1       | `C:\sunshine-tools\`                          |
+| idle.ps1                | `C:\sunshine-tools\` (로그인 때 남은 VDD 정리)  |
+| 예약 작업               | `Sunshine VDD Idle At Logon` (작업 스케줄러)  |
 | 헬퍼 라이브러리         | `C:\sunshine-tools\helpers\display-utils.ps1` |
 | 사용자 설정             | `C:\sunshine-tools\config.json`               |
 | 셋업 로그               | `C:\sunshine-tools\logs\setup.log`            |
@@ -46,6 +50,10 @@ Windows 노트북 / 데스크톱에 Sunshine + Virtual Display Driver + 자동 �
                             -- 접속 종료 --> undo.ps1
                                           ├ 가상 디스플레이 OFF
                                           └ 다른 디스플레이 ON / 주 디스플레이 복구
+
+[로그인] -- 20초 뒤 --> idle.ps1
+                         └ VDD 가 켜진 채 남아 있고 다른 화면이 있으면 undo.ps1 로 되돌림
+                           (접속이 갑자기 끊겨 undo.ps1 이 못 돈 경우 · 접속 중 재부팅)
 ```
 
 ## 옵션
@@ -59,6 +67,7 @@ Windows 노트북 / 데스크톱에 Sunshine + Virtual Display Driver + 자동 �
 | `-DryRun`             | off                        | 변경 없이 어떤 작업이 일어날지 로그만 남김     |
 | `-ToolsRoot`          | `C:\sunshine-tools`        | 자동화 스크립트 설치 위치                      |
 | `-VddRoot`            | `C:\VirtualDisplayDriver`  | VDD 영구 설치 위치                             |
+| `-Gpu`                | (자동: NVIDIA → AMD → Intel) | 인코딩 · 가상 화면에 쓸 GPU 이름 패턴 (예: `AMD`, `Intel`, `RTX`). 인코더와 VDD 가 이 GPU 하나에 고정된다 |
 
 ### VDD 버전 핀
 
@@ -106,6 +115,95 @@ $env:VDD_TAG = '24.10.27'
 2. 환경별로 다르게 가져갈 부분은 `config.json` 만 손대면 됨
 3. 사내 GitHub 토큰이 필요한 경우 `$env:GITHUB_TOKEN` 으로 API 호출 한도 회피
 
+## 그래픽이 두 개인 노트북
+
+내장 그래픽(AMD / Intel)과 NVIDIA 가 같이 있는 노트북에서 실제로 겪은 문제와 해결법.
+(ASUS TUF A16: AMD Radeon 610M + RTX 4070 Laptop, Sunshine 2026.428, VDD 24.12.24)
+
+### 증상 1 — Moonlight 가 "UDP 포트가 막혔다" 며 접속에 실패한다
+
+네트워크 문제가 아니다. `C:\Program Files\Sunshine\config\sunshine.log` 에 이런 줄이 반복된다.
+
+```
+Info: Creating encoder [hevc_amf]
+Error: amdvce: hevc_amf mode not supported
+Info: CLIENT DISCONNECTED
+```
+
+- 원인: Sunshine 인코더와 VDD 가상 화면이 **서로 다른 GPU** 에 붙어 있다.
+  노트북 내장 화면은 AMD 에 붙어 있어서 Sunshine 은 AMD 인코더(`hevc_amf`)를 고르는데,
+  `vdd_settings.xml` 의 기본값 `<friendlyname>default</friendlyname>` 은 VDD 를 NVIDIA 에 붙인다.
+  AMD 인코더로 NVIDIA 화면을 인코딩하려다 실패하고, Moonlight 는 영상이 안 오면 UDP 안내를 띄운다.
+- 해결: VDD 를 인코더와 같은 GPU 에 고정한다. `setup.ps1` 이 `VDD 그리기 GPU 고정` 단계에서 한다.
+  노트북이면 내장 그래픽을 고르는 것이 좋다 (`.\setup.ps1 -Gpu AMD`).
+- 손으로 고칠 때: `C:\VirtualDisplayDriver\vdd_settings.xml` 의 `<friendlyname>` 을 GPU 이름 그대로
+  (예: `AMD Radeon(TM) 610M`, `Get-CimInstance Win32_VideoController` 의 `Name`) 바꾸고 VDD 장치를 껐다 켠다.
+
+  ```powershell
+  # 관리자 PowerShell
+  $vdd = Get-PnpDevice | Where-Object { $_.HardwareID -match 'MttVDD|IddSampleDriver' }
+  $vdd | Disable-PnpDevice -Confirm:$false; Start-Sleep 2; $vdd | Enable-PnpDevice -Confirm:$false
+  ```
+
+### 증상 2 — VDD 를 켜면 팬 소리가 커진다
+
+VDD 가 NVIDIA 에 붙어 있으면 가상 화면을 그리느라 NVIDIA 가 쉬지 못한다 (대기 P8 → 계속 깨어 있음).
+위처럼 내장 그래픽에 고정하면 스트리밍 중에도 NVIDIA 가 쉰다.
+VDD 를 처음 켤 때 내장 화면의 주사율이 바뀔 수도 있다 (실측: 60 → 165 Hz). 설정 → 디스플레이에서 되돌린다.
+
+### 증상 3 — 창이 보이지 않는 화면으로 넘어가서 돌아오지 않는다
+
+VDD 모니터가 켜진 채 남으면 화면 오른쪽에 보이지 않는 화면이 하나 더 있다.
+Moonlight 접속이 갑자기 끊기거나(앱 강제 종료 · 네트워크 끊김) 접속 중에 재부팅하면 `undo.ps1` 이 돌지 못해서 생긴다.
+
+- 바로 되돌리기: 창을 고르고 `Win + Shift + ←` 로 옆 화면으로 옮기거나, `C:\sunshine-tools\undo.ps1` 을 관리자 권한으로 실행.
+- 예방: `setup.ps1` 이 등록하는 `Sunshine VDD Idle At Logon` 작업이 로그인 20초 뒤 `idle.ps1` 을 돌려
+  남은 VDD 모니터를 대기 상태로 되돌린다. VDD 말고 켜진 화면이 없으면(덮개를 닫은 채 로그인) 건드리지 않는다.
+
+### 증상 4 — 배터리로 쓰다 덮개를 닫으면 꺼진다
+
+Windows 기본값이 배터리 쪽만 "시스템 종료" 인 경우가 있다 (전원 연결 쪽은 "아무것도 안 함").
+`setup.ps1` 은 둘 다 "아무것도 안 함" 으로 맞춘다. 확인:
+
+```powershell
+powercfg /q SCHEME_CURRENT SUB_BUTTONS LIDACTION   # 현재 AC / DC 색인이 둘 다 0x00000000 이면 됨
+```
+
+이 항목이 숨김이라 제어판에 안 보이면 `powercfg -attributes SUB_BUTTONS LIDACTION -ATTRIB_HIDE` (관리자).
+
+### 덮개를 닫고 쓸 때 VDD 가 꼭 있어야 하나
+
+- 덮개를 열어 두거나 외부 모니터가 꽂혀 있으면 VDD 없이도 그 화면이 스트리밍된다.
+- 덮개를 닫고 외부 모니터도 없으면 Windows 에 켜진 화면이 하나도 없어 Moonlight 가 검게 나온다.
+  이때만 VDD(또는 HDMI 더미 플러그)가 필요하다. 그래서 VDD 는 접속하는 동안만 켠다.
+
+### 이 도구 없이 손으로 맞춘 경우 (VDD 장치를 켜고 끄는 방식)
+
+MultiMonitorTool · do/undo 스크립트 없이 Sunshine 설정만으로도 같은 효과를 낼 수 있다.
+위 노트북에서 실제로 쓰는 구성이다.
+
+1. `vdd_settings.xml` 의 `<friendlyname>` 을 내장 그래픽으로 (증상 1).
+2. 평소에는 VDD 장치를 꺼 둔다 (장치 관리자 → 디스플레이 어댑터 → Virtual Display Driver → 사용 안 함).
+3. `sunshine.conf` 에 접속할 때만 VDD 장치를 켜는 명령 (관리자 권한으로 실행):
+
+   ```ini
+   global_prep_cmd = [{"do":"powershell.exe -NoProfile -Command \"Get-PnpDevice -FriendlyName 'Virtual Display Driver' | Enable-PnpDevice -Confirm:$false; Start-Sleep -Seconds 2\"","undo":"powershell.exe -NoProfile -Command \"Get-PnpDevice -FriendlyName 'Virtual Display Driver' | Disable-PnpDevice -Confirm:$false\"","elevated":true}]
+   ```
+
+   저장한 뒤 `Restart-Service SunshineService`.
+4. 접속이 비정상으로 끝나 켜진 채 남는 경우에 대비해, 부팅할 때 VDD 장치를 끄는 예약 작업 (관리자 PowerShell):
+
+   ```powershell
+   $cmd = "Get-PnpDevice -FriendlyName 'Virtual Display Driver' | Disable-PnpDevice -Confirm:`$false"
+   Register-ScheduledTask -TaskName 'VDD Off At Boot' -Force `
+       -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -Command `"$cmd`"") `
+       -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+       -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
+   ```
+
+이 방식은 장치를 통째로 끄므로 `do.ps1` 의 MultiMonitorTool 방식과 **섞어 쓰면 안 된다**
+(`do.ps1` 은 꺼진 모니터라도 목록에 있어야 찾는다 — 장치를 끄면 목록에서 사라진다).
+
 ## 문제 해결
 
 ### Sunshine 웹 UI 가 안 열려요
@@ -151,7 +249,7 @@ Sunshine 웹 UI → Applications → Desktop → Edit → "Command Preparations"
 
 ### Sunshine 이 가상 디스플레이를 캡처하지 못해요
 
-셋업 스크립트는 `output_name` 을 비워 둔다 — Sunshine 은 주 디스플레이를 캡처하고, `do.ps1` 이 접속 시 VDD 를 주 디스플레이로 만든다. 그래서 먼저 `C:\sunshine-tools\logsutomation.log` 에서 `do.ps1 완료` 와 주 디스플레이 변경이 찍혔는지 본다. 그래도 다른 화면이 잡히면 `output_name` 을 직접 고정한다.
+셋업 스크립트는 `output_name` 을 비워 둔다 — Sunshine 은 주 디스플레이를 캡처하고, `do.ps1` 이 접속 시 VDD 를 주 디스플레이로 만든다. 그래서 먼저 `C:\sunshine-tools\logs\automation.log` 에서 `do.ps1 완료` 와 주 디스플레이 변경이 찍혔는지 본다. 그래도 다른 화면이 잡히면 `output_name` 을 직접 고정한다.
 
 ```powershell
 # 현재 디스플레이 식별자 확인
@@ -175,6 +273,9 @@ pnputil /enum-drivers | Select-String -Context 1,5 'MttVDD|IddSampleDriver'
 # 위에서 확인한 oem*.inf 를 인자로
 pnputil /delete-driver oemNN.inf /uninstall /force
 
+# 로그인 작업
+Unregister-ScheduledTask -TaskName 'Sunshine VDD Idle At Logon' -Confirm:$false
+
 # 자동화 스크립트와 VDD 파일
 Remove-Item C:\sunshine-tools -Recurse -Force
 Remove-Item C:\VirtualDisplayDriver -Recurse -Force
@@ -188,7 +289,8 @@ Remove-Item C:\VirtualDisplayDriver -Recurse -Force
 - macOS / Linux 호스트는 미지원 (Sunshine 자체는 가능하지만 이 스크립트는 Windows 전용)
 - Sunshine 웹 UI 첫 로그인 계정은 보안상 자동 생성하지 않음 — 직접 만들어야 함
 - Tailscale 로그인은 브라우저 인증이 필요하므로 자동화 안 됨 — `tailscale up` 으로 직접 진행
-- 다중 GPU 시스템에서 인코더 자동 선택은 우선순위(NVIDIA → AMD → Intel)에 따라 한 개만 선택
+- 다중 GPU 시스템에서 인코더 자동 선택은 우선순위(NVIDIA → AMD → Intel)에 따라 한 개만 선택 —
+  노트북은 `-Gpu` 로 내장 그래픽을 고르길 권장 (내장 그래픽 경로가 실제로 확인된 구성)
 
 ## 참고
 
